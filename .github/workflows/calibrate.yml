@@ -1,0 +1,31 @@
+name: Modell kalibrieren
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: data-branch
+  cancel-in-progress: false
+
+jobs:
+  calibrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Datenbranch auschecken
+        run: |
+          git fetch origin data
+          git worktree add data origin/data
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Kalibrieren
+        run: python -m pegel.calibrate --data data/murg
+      - name: Daten veröffentlichen
+        run: bash scripts/publish-data.sh "Kalibrierung $(date -u +%F)"

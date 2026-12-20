@@ -1,0 +1,58 @@
+{
+  "river": "Mittlere Murg",
+  "description": "Abfluss am Einstieg Kirschbaumwasen = Pegel Schwarzenberg (Murg) + Pegel Schönmünzach (Schönmünz).",
+  "hvz_url": "https://www.hvz.baden-wuerttemberg.de/js/hvz_peg_stmn.js",
+  "stations": {
+    "schwarzenberg": {
+      "id": "00079",
+      "name": "Schwarzenberg",
+      "river": "Murg",
+      "area_km2": 179,
+      "prior_params": {"pcf": 1.057, "fc": 278.6, "lp": 0.455, "beta": 1.979, "k0": 0.0683, "uzl": 13.99, "k1": 0.011, "perc": 0.0939, "k2": 0.0006, "maxbas": 3.72},
+      "in_sum": true,
+      "weather_points": [
+        [48.535, 8.235],
+        [48.515, 8.300],
+        [48.495, 8.360],
+        [48.545, 8.330],
+        [48.575, 8.380]
+      ]
+    },
+    "schoenmuenzach": {
+      "id": "00170",
+      "name": "Schönmünzach",
+      "river": "Schönmünz",
+      "area_km2": 47,
+      "prior_params": {"pcf": 1.0975, "fc": 306.3, "lp": 0.679, "beta": 2.133, "k0": 0.054, "uzl": 11.93, "k1": 0.014, "perc": 0.099, "k2": 0.0009, "maxbas": 4.76},
+      "in_sum": true,
+      "weather_points": [
+        [48.585, 8.270],
+        [48.600, 8.310],
+        [48.595, 8.345]
+      ]
+    },
+    "baiersbronn": { "id": "00171", "name": "Baiersbronn", "river": "Murg", "in_sum": false },
+    "forbach": { "id": "00246", "name": "Forbach", "river": "Murg", "in_sum": false },
+    "rotenfels": { "id": "00111", "name": "Bad Rotenfels", "river": "Murg", "in_sum": false }
+  },
+  "levels": [
+    { "key": "zu_wenig", "label": "Zu wenig", "min": 0, "color": "#85858e" },
+    { "key": "niedrig", "label": "Niedrig – fahrbar", "min": 10, "color": "#fbb315" },
+    { "key": "gut", "label": "Gut", "min": 20, "color": "#0aac23" },
+    { "key": "hoch", "label": "Hoch", "min": 60, "color": "#f18a59" },
+    { "key": "hochwasser", "label": "Hochwasser", "min": 90, "color": "#dc3c3d" }
+  ],
+  "notify": {
+    "hysteresis_m3s": 1.0,
+    "forecast_threshold_key": "niedrig",
+    "forecast_min_probability": 0.5,
+    "forecast_horizon_h": 48,
+    "forecast_cooldown_h": 18
+  },
+  "forecast": {
+    "ensemble_model": "icon_seamless",
+    "forecast_days": 7,
+    "past_days": 92
+  },
+  "web_history_days": 14
+}
