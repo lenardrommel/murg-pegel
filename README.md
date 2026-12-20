@@ -33,6 +33,23 @@ Der Branch wächst um höchstens einen Commit pro Tag, weil jeder Lauf den Commi
 - **Verifikation:** Jede Vorhersage wird gespeichert und mit der Messung verglichen,
   zum Vergleich gegen „bleibt so“ (Persistenz). Das Ergebnis steht auf der Website.
 
+## GP-Korrekturschicht (`pegel/gp.py`)
+
+Ein Gauß-Prozess lernt den Fehler des HBV-Medians:
+`y = log(Q_mess + 0,5) − log(Q_HBV + 0,5)`, abhängig von Vorlaufzeit, aktuellem Abfluss,
+Trend, Abweichung des Modells vor der Angleichung, erwarteter Änderung, Ensemble-Streuung,
+Regen bis zum Zieltermin, Regen der letzten 6 h und Temperatur (ARD-RBF-Kernel + Rauschen,
+Hyperparameter per Marginal Likelihood mit analytischem Gradienten, L-BFGS-B).
+
+- Jede stündliche Vorhersage legt ihre Merkmale in `gp_log.json` ab, nachts wird trainiert (`gp.json`).
+- Zeitlicher Split 80/20 ohne Leckage; der GP wird nur übernommen, wenn er den HBV-Median auf
+  den letzten 20 % um mindestens 3 % schlägt, und nur für die Vorlaufzeiten, bei denen er hilft.
+- Pro Vorlaufzeit wird eine Zusatzstreuung kalibriert, damit das 80 %-Band ~80 % abdeckt.
+- Mittelwert null als Prior: ohne passende Erfahrung korrigiert der GP nichts.
+- Aktiv frühestens, wenn ≥ 200 auswertbare Paare vorliegen (etwa nach einer Woche Betrieb).
+
+`tests/test_gp.py` prüft den Gradienten (finite Differenzen), ARD und das Zurückfallen auf null.
+
 ## Benachrichtigungen (ntfy)
 
 1. App [ntfy](https://ntfy.sh) installieren (iOS/Android/Desktop).
@@ -51,7 +68,7 @@ python3 -m pegel.run --data data/murg          # ein Durchlauf
 python3 -m pegel.calibrate --data data/murg    # Kalibrierung
 ```
 
-Nur Standardbibliothek, Python ≥ 3.10.
+Python ≥ 3.10, `pip install -r requirements.txt` (numpy, scipy).
 
 ## Quellen
 

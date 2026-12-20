@@ -12,7 +12,7 @@ import time
 import traceback
 from pathlib import Path
 
-from . import forecast, hvz, notify
+from . import forecast, gp, hvz, notify
 from .store import Store
 
 CONFIG = Path(__file__).with_name("config.json")
@@ -65,11 +65,12 @@ def verify(store: Store, cfg: dict, sums, fc: dict | None, q_now: float | None, 
     if fc and q_now is not None:
         t_idx = {t: i for i, t in enumerate(fc["t"])}
         issued_h = now // 3600 * 3600
-        entry = {"t0": issued_h, "q0": r(q_now), "p50": {}, "p10": {}, "p90": {}}
+        entry = {"t0": issued_h, "q0": r(q_now), "p50": {}, "p10": {}, "p90": {}, "hbv": {}}
         for lead in LEADS_H:
             i = t_idx.get(issued_h + lead * 3600)
             if i is not None:
                 entry["p50"][str(lead)] = r(fc["p50"][i])
+                entry["hbv"][str(lead)] = r(fc.get("p50_hbv", fc["p50"])[i])
                 entry["p10"][str(lead)] = r(fc["p10"][i])
                 entry["p90"][str(lead)] = r(fc["p90"][i])
         # One entry per hour is plenty.
@@ -82,7 +83,7 @@ def verify(store: Store, cfg: dict, sums, fc: dict | None, q_now: float | None, 
     skill = {}
     for lead in LEADS_H:
         k = str(lead)
-        err_m, err_p, inside, hits, n = [], [], 0, 0, 0
+        err_m, err_p, err_h, inside, hits, n = [], [], [], 0, 0, 0
         for e in log:
             if k not in e["p50"] or e["p50"][k] is None or e["q0"] is None:
                 continue
@@ -92,6 +93,8 @@ def verify(store: Store, cfg: dict, sums, fc: dict | None, q_now: float | None, 
             n += 1
             err_m.append(abs(e["p50"][k] - obs))
             err_p.append(abs(e["q0"] - obs))
+            hbv = e.get("hbv", {}).get(k)
+            err_h.append(abs((hbv if hbv is not None else e["p50"][k]) - obs))
             if e["p10"].get(k) is not None and e["p10"][k] <= obs <= e["p90"][k]:
                 inside += 1
             hits += (e["p50"][k] >= thr) == (obs >= thr)
@@ -101,10 +104,36 @@ def verify(store: Store, cfg: dict, sums, fc: dict | None, q_now: float | None, 
                 "n": n,
                 "mae": r(mae_m),
                 "mae_persistence": r(mae_p),
+                "mae_hbv": r(sum(err_h) / n),
                 "coverage_80": r(inside / n),
                 "threshold_accuracy": r(hits / n),
             }
     return skill
+
+
+def gp_layer(cfg: dict, store: Store, fc: dict, q_now: float, trend: float | None, now: int) -> None:
+    """Log this forecast's features for training, then apply a validated GP correction."""
+    now_h = now // 3600 * 3600
+    log = store.load("gp_log.json", [])
+    if not log or log[-1]["t0"] != now_h:
+        log.append(gp.log_entry(fc, q_now, trend, now_h))
+    log = [e for e in log if e["t0"] >= now - 365 * 86400]
+    store.save("gp_log.json", log, compact=True)
+
+    info = store.load("gp.json", {})
+    model = gp.load(info)
+    if model is None:
+        fc["gp_info"] = {"active": False, "reason": info.get("reason", "noch nicht trainiert"), "pairs": info.get("pairs", 0)}
+        return
+    samples, mu = gp.apply(model, info, fc, q_now, trend, now_h)
+    fc["p50_hbv"] = fc["p50"]
+    fc.update(forecast.summarize(cfg, samples, len(fc["t"])))
+    fc["gp_info"] = {
+        "active": True,
+        "trained": info.get("trained"),
+        "validation": {k: v for k, v in info.get("validation", {}).items() if k != "by_lead"},
+        "mean_correction": [round(x, 3) for x in mu],
+    }
 
 
 def main() -> None:
@@ -148,6 +177,11 @@ def main() -> None:
     sums = sum_series(cfg, store.readings(since))
     latest = sums[-1] if sums else None
     q_now = latest[1] if latest and now - latest[0] < 3 * 3600 else None
+    trend = None
+    if latest:
+        back = nearest(sums, latest[0] - 3 * 3600, tol=45 * 60)
+        if back is not None:
+            trend = (latest[1] - back) / 3
 
     # 2. Forecast ------------------------------------------------------------
     fc = None
@@ -162,6 +196,12 @@ def main() -> None:
         except Exception:
             traceback.print_exc()
             print("forecast failed; publishing observations only")
+    if fc and q_now is not None:
+        try:
+            gp_layer(cfg, store, fc, q_now, trend, now)
+        except Exception:
+            traceback.print_exc()
+            print("GP layer failed; publishing the raw HBV forecast")
 
     # 3. Verification and notifications --------------------------------------
     skill = verify(store, cfg, sums, fc, q_now, now)
@@ -174,11 +214,6 @@ def main() -> None:
     recent = [s for s in sums if s[0] >= hist_from]
     keys = [k for k, s in cfg["stations"].items() if s.get("in_sum")]
     level_idx = notify.level_index(cfg["levels"], q_now) if q_now is not None else None
-    trend = None
-    if latest:
-        back = nearest(sums, latest[0] - 3 * 3600, tol=45 * 60)
-        if back is not None:
-            trend = (latest[1] - back) / 3
     calib = store.load("params.json", {})
 
     payload = {
@@ -210,6 +245,8 @@ def main() -> None:
             **{p: [r(x) for x in fc[p]] for p in ("p10", "p25", "p50", "p75", "p90")},
             "components_p50": {k: [r(x) for x in v] for k, v in fc["components_p50"].items()},
             "exceed": {k: [r(x) for x in v] for k, v in fc["exceed"].items()},
+            "p50_hbv": [r(x) for x in fc["p50_hbv"]] if "p50_hbv" in fc else None,
+            "gp": fc.get("gp_info"),
         }
     store.save("latest.json", payload, compact=True)
     print(f"now: {q_now} m³/s, level {payload['now']['level']}, forecast={'yes' if fc else 'no'}")

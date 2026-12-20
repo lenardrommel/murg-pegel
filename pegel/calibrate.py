@@ -11,15 +11,16 @@ parameter set is only adopted if it beats the prior on the observations.
 from __future__ import annotations
 
 import argparse
+import bisect
 import json
 import math
 import random
 import time
 from datetime import datetime, timedelta, timezone
 
-from . import weather
+from . import gp, weather
 from .model import BOUNDS, DEFAULT_PARAMS, LOG_PARAMS, Catchment
-from .run import CONFIG
+from .run import CONFIG, sum_series
 from .store import Store, hourly
 
 FREE = ["pcf", "fc", "lp", "beta", "k0", "uzl", "k1", "perc", "k2", "maxbas", "tt", "cfmax"]
@@ -98,6 +99,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default="data/murg")
     ap.add_argument("--iters", type=int, default=300)
+    ap.add_argument("--skip-gp", action="store_true")
     args = ap.parse_args()
 
     cfg = json.loads(CONFIG.read_text())
@@ -136,6 +138,22 @@ def main() -> None:
             "adopted": adopted,
         }
     store.save("params.json", result)
+
+    # GP error layer, trained on logged forecasts against the summed readings.
+    if not args.skip_gp:
+        sums = sum_series(cfg, store.readings(now - 400 * 86400))
+        ts = [x[0] for x in sums]
+
+        def obs_at(t: int, tol: int = 20 * 60) -> float | None:
+            i = bisect.bisect_left(ts, t)
+            best = min((j for j in (i - 1, i) if 0 <= j < len(ts)), key=lambda j: abs(ts[j] - t), default=None)
+            return sums[best][1] if best is not None and abs(ts[best] - t) <= tol else None
+
+        info = gp.train(store.load("gp_log.json", []), obs_at)
+        store.save("gp.json", info, compact=True)
+        val = info.get("validation", {})
+        print(f"GP: active={info['active']} pairs={info['pairs']} "
+              f"mae_hbv={val.get('mae_hbv')} mae_gp={val.get('mae_gp')} {info.get('reason', '')}")
 
 
 if __name__ == "__main__":
